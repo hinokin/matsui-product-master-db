@@ -1,0 +1,9 @@
+# Generated database (rebuilt by `python init_db.py`)
+data/
+*.db
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
