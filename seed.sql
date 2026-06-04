@@ -22,10 +22,13 @@
 -- -----------------------------------------------------------------------------
 -- categories — whisky type (style)
 -- -----------------------------------------------------------------------------
-INSERT INTO categories (category_id, code, name_en, name_ja, description) VALUES
- (1, 'single_malt',  'Single Malt Whisky',        'シングルモルトウイスキー',           'Malt whisky from a single distillery.'),
- (2, 'blended_malt', 'Blended Malt (Pure Malt)',  'ブレンデッドモルト（ピュアモルト）', 'A blend of malt whiskies (a.k.a. pure malt / vatted malt).'),
- (3, 'blended',      'Blended Whisky',            'ブレンデッドウイスキー',             'A blend of malt and grain whiskies.');
+-- v1.1 (post-audit): name_en/name_ja are now single canonical strings (no
+-- parenthetical compounds, consistent 'Whisky' suffix); the "Pure Malt" alias
+-- is preserved in synonym_en/ja so it stays searchable.
+INSERT INTO categories (category_id, code, name_en, name_ja, synonym_en, synonym_ja, description) VALUES
+ (1, 'single_malt',  'Single Malt Whisky',   'シングルモルトウイスキー',     NULL,        NULL,           'Malt whisky from a single distillery.'),
+ (2, 'blended_malt', 'Blended Malt Whisky',  'ブレンデッドモルトウイスキー', 'Pure Malt', 'ピュアモルト', 'A blend of malt whiskies. Marketed by Matsui as "Pure Malt".'),
+ (3, 'blended',      'Blended Whisky',       'ブレンデッドウイスキー',       NULL,        NULL,           'A blend of malt and grain whiskies.');
 
 -- -----------------------------------------------------------------------------
 -- series — brand lines
@@ -61,7 +64,7 @@ INSERT INTO products (product_id, series_id, category_id, slug, cask_type, age_y
  (6,  1, 1, 'the-kurayoshi-single-malt',      'White Oak',          NULL, 1, 'active'),
  (7,  2, 1, 'the-matsui-sakura-cask',         'Sakura Cask',        NULL, 0, 'active'),
  (8,  2, 1, 'the-matsui-mizunara-cask',       'Mizunara Cask',      NULL, 0, 'active'),
- (9,  2, 1, 'the-matsui-the-peated',          'Peated',             NULL, 0, 'active'),
+ (9,  2, 1, 'the-matsui-the-peated',          NULL,                 NULL, 0, 'active'),  -- v1.1: 'Peated' moved to is_peated (see UPDATE below)
  (10, 3, 3, 'the-tottori',                    NULL,                 NULL, 0, 'active'),
  (11, 3, 3, 'the-tottori-ex-bourbon-barrel',  'Ex-Bourbon Barrel',  NULL, 0, 'active'),
  (12, 4, 3, 'the-sanin',                      NULL,                 NULL, 0, 'active'),
@@ -71,12 +74,17 @@ INSERT INTO products (product_id, series_id, category_id, slug, cask_type, age_y
  (16, 5, 3, 'the-daisen-red-wine-cask',       'Red Wine Cask',      NULL, 0, 'active'),
  (17, 5, 3, 'the-daisen-sherry-cask',         'Sherry Cask',        NULL, 0, 'active');
 
+-- v1.1 (post-audit): 'Peated' is a PROCESS, not a cask. It was removed from
+-- cask_type above and is recorded here via the is_peated flag. Done as a single
+-- UPDATE so the INSERT block above stays untouched (default is_peated = 0).
+UPDATE products SET is_peated = 1 WHERE slug = 'the-matsui-the-peated';
+
 -- -----------------------------------------------------------------------------
 -- product_translations — EN + JA display text (descriptions from public info)
 -- -----------------------------------------------------------------------------
 INSERT INTO product_translations (product_id, locale, name, description) VALUES
  (1,  'en', 'The Kurayoshi Pure Malt',          'Pure malt (blended malt) whisky matured in white oak casks.'),
- (1,  'ja', 'マツイ ピュアモルトウイスキー 倉吉',  '倉吉蒸溜所のモルト原酒をブレンドしたピュアモルト。ホワイトオーク樽熟成。'),
+ (1,  'ja', '倉吉 ピュアモルト',                  '倉吉蒸溜所のモルト原酒をブレンドしたピュアモルト。ホワイトオーク樽熟成。'),
  (2,  'en', 'The Kurayoshi Sherry Cask',        'Pure malt whisky finished in sherry casks.'),
  (2,  'ja', '倉吉 シェリーカスク',               'シェリー樽で仕上げたピュアモルトウイスキー。'),
  (3,  'en', 'The Kurayoshi 8 Years Old',        'Pure malt whisky with an 8-year age statement.'),
@@ -86,18 +94,18 @@ INSERT INTO product_translations (product_id, locale, name, description) VALUES
  (5,  'en', 'The Kurayoshi 18 Years Old',       'Pure malt whisky with an 18-year age statement.'),
  (5,  'ja', '倉吉 18年',                         '18年熟成のピュアモルトウイスキー。'),
  (6,  'en', 'The Kurayoshi Single Malt',        'Single malt whisky distilled at the Kurayoshi Distillery (limited distribution).'),
- (6,  'ja', 'マツイ シングルモルトウイスキー 倉吉','倉吉蒸溜所で蒸溜されたシングルモルト（限定流通）。'),
+ (6,  'ja', '倉吉 シングルモルト',                '倉吉蒸溜所で蒸溜されたシングルモルト（限定流通）。'),
  (7,  'en', 'The Matsui Sakura Cask',           'Single malt finished in Japanese cherry (sakura) wood casks.'),
- (7,  'ja', 'ザ・マツイ シングルモルト 桜カスク', '桜の木樽で仕上げたシングルモルトウイスキー。'),
+ (7,  'ja', '松井 シングルモルト 桜カスク',       '桜の木樽で仕上げたシングルモルトウイスキー。'),
  (8,  'en', 'The Matsui Mizunara Cask',         'Single malt finished in Japanese oak (mizunara) casks.'),
- (8,  'ja', 'ザ・マツイ シングルモルト ミズナラカスク', 'ミズナラ樽で仕上げたシングルモルトウイスキー。'),
- (9,  'en', 'The Matsui The Peated',            'Peated single malt whisky.'),
- (9,  'ja', 'ザ・マツイ シングルモルト ピーテッド', 'ピートを効かせたシングルモルトウイスキー。'),
- (10, 'en', 'The Tottori (Blended)',            'Blended whisky (Gold Label).'),
- (10, 'ja', '鳥取 ブレンデッドウイスキー（ゴールドラベル）', 'ブレンデッドウイスキー（ゴールドラベル）。'),
+ (8,  'ja', '松井 シングルモルト ミズナラカスク', 'ミズナラ樽で仕上げたシングルモルトウイスキー。'),
+ (9,  'en', 'The Matsui Peated',                'Peated single malt whisky.'),
+ (9,  'ja', '松井 シングルモルト ピーテッド',     'ピートを効かせたシングルモルトウイスキー。'),
+ (10, 'en', 'The Tottori',                      'Blended whisky (Gold Label).'),
+ (10, 'ja', '鳥取 ブレンデッドウイスキー ゴールドラベル', 'ブレンデッドウイスキー（ゴールドラベル）。'),
  (11, 'en', 'The Tottori Ex-Bourbon Barrel',    'Blended whisky matured in ex-bourbon barrels (Silver Label).'),
  (11, 'ja', '鳥取 バーボンバレル',              'バーボン樽で熟成したブレンデッドウイスキー（シルバーラベル）。'),
- (12, 'en', 'The San-in (Blended)',             'Blended whisky named after the San-in region.'),
+ (12, 'en', 'The San-in',                       'Blended whisky named after the San-in region.'),
  (12, 'ja', '山陰 ブレンデッドウイスキー',       '山陰地方の名を冠したブレンデッドウイスキー。'),
  (13, 'en', 'The San-in Ex-Bourbon Barrel',     'Blended whisky matured in ex-bourbon barrels.'),
  (13, 'ja', '山陰 バーボンバレル',              'バーボン樽で熟成したブレンデッドウイスキー。'),

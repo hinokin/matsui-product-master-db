@@ -37,8 +37,10 @@
 CREATE TABLE categories (
     category_id   INTEGER PRIMARY KEY,
     code          TEXT    NOT NULL UNIQUE,          -- machine key, e.g. 'single_malt'
-    name_en       TEXT    NOT NULL,                 -- e.g. 'Single Malt Whisky'
+    name_en       TEXT    NOT NULL,                 -- canonical name, e.g. 'Single Malt Whisky' (v1.1: no compound strings)
     name_ja       TEXT,                             -- e.g. 'シングルモルトウイスキー'
+    synonym_en    TEXT,                             -- searchable alias, e.g. 'Pure Malt' (v1.1: de-compounded from name)
+    synonym_ja    TEXT,                             -- e.g. 'ピュアモルト'
     description   TEXT,
     created_at    TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -85,7 +87,8 @@ CREATE TABLE products (
     series_id    INTEGER NOT NULL,
     category_id  INTEGER NOT NULL,
     slug         TEXT    NOT NULL UNIQUE,           -- e.g. 'the-kurayoshi-pure-malt'
-    cask_type    TEXT,                              -- e.g. 'Sherry Cask' (nullable: NAS/unknown)
+    cask_type    TEXT,                              -- finishing cask / base wood ONLY (e.g. 'Sherry Cask','White Oak'). Nullable. (v1.1: process values removed)
+    is_peated    INTEGER NOT NULL DEFAULT 0 CHECK (is_peated IN (0, 1)), -- process attribute (v1.1: extracted from cask_type). Lightweight "cask_type + attribute" pattern, not a new table.
     age_years    INTEGER,                           -- age statement; NULL = NAS (No Age Statement)
     is_limited   INTEGER NOT NULL DEFAULT 0 CHECK (is_limited IN (0, 1)),
     status       TEXT    NOT NULL DEFAULT 'active'
@@ -194,7 +197,15 @@ CREATE INDEX idx_ptrans_locale       ON product_translations (locale);
 -- =============================================================================
 -- Views — convenience read models. They make the "current ABV is DERIVED, not
 -- stored" rule concrete and keep the Streamlit UI to simple SELECTs.
+--
+-- Drop-then-create so this file is IDEMPOTENT: the view definitions always match
+-- this source of truth, even if schema.sql is re-applied to an existing DB
+-- (SQLite has no CREATE OR REPLACE VIEW). Drop in reverse-dependency order —
+-- v_sku_detail depends on v_sku_current_abv.
 -- =============================================================================
+DROP VIEW IF EXISTS v_sku_detail;
+DROP VIEW IF EXISTS v_product_catalog;
+DROP VIEW IF EXISTS v_sku_current_abv;
 
 -- Current ABV per SKU = the latest revision by effective_date (append-only).
 CREATE VIEW v_sku_current_abv AS
@@ -215,6 +226,7 @@ CREATE VIEW v_product_catalog AS
 SELECT p.product_id,
        p.slug,
        p.cask_type,
+       p.is_peated,
        p.age_years,
        p.is_limited,
        p.status,
@@ -224,6 +236,8 @@ SELECT p.product_id,
        c.code    AS category_code,
        c.name_en AS category_en,
        c.name_ja AS category_ja,
+       c.synonym_en AS category_synonym_en,
+       c.synonym_ja AS category_synonym_ja,
        te.name   AS name_en,
        tj.name   AS name_ja
 FROM products p
