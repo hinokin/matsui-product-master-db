@@ -1,200 +1,127 @@
-# 🥃 Matsui Whisky — Product Master DB
+# Matsui Whisky — Product Master DB
 
-> A normalized SQLite **product master** for Matsui Shuzo (松井酒造) whiskies.
-> Built as a portfolio asset for the *AI Agent* role — but the deliverable here is the **data foundation**, not the AI.
+> 松井酒造17銘柄の商品データを、AI・システムが確実に引ける正規化DB（SQLite / 3NF）に整えた **Single Source of Truth**。
 
-## 💡 Why this project exists
-An AI agent is only as reliable as the data beneath it. **This project builds that foundation first**:
-a clean, 3NF‑normalized product master (products, SKUs, append‑only ABV history, and many‑to‑many awards)
-that any future agent could query for *correct* answers. **The AI layer is deliberately out of scope** (see [Future vision](#-future-vision-out-of-scope)).
+A normalized SSOT for a real, messy public catalog — same expression in multiple volumes,
+EN/JA name drift, ABV that changes over time. **This is the clean data layer; an AI agent / RAG sits *on top of* it, never inside.**
 
 ---
 
-## 🎯 What this is / is not
+## Scale / Proof
+`8 tables` · `3 views` · **17 products · 21 SKUs · 45 awards · 6 competitions · 34 translations · 23 ABV revisions** · **FK integrity: OK** (printed by `init_db.py`)
+Whisky line is 100% public-data-grounded; the only synthetic rows (2 ABV revisions) are labelled in `seed.sql`.
 
-| ✅ This IS | ❌ This is NOT |
-|---|---|
-| A normalized relational **data model** (SQLite, 3NF) | A RAG / LangChain / vector‑DB / LLM project |
-| A queryable single source of truth (SSOT) for product specs & awards | A chatbot |
-| A reproducible, inspectable foundation (`git clone` → 3 commands) | A finished production system |
-| Honest about what is **fact** vs **hypothesis** | A claim about Matsui's actual internal operations |
+## Tech Stack
+`SQLite (3NF)` · `Python` (rebuild/seed) · `Streamlit` (read-only UI) — **no LLM, no ORM: plain SQL + views.**
 
-The role is "AI Agent". The hard part of any agent is not the model — it is **trustworthy structured data**.
-This repo demonstrates that I can design that layer rigorously before a single token is generated.
+## Key Design Decisions
+1. **ABV is not a column on the SKU.** It lives in an **append-only `abv_revisions` table**; the current value is **derived via `v_sku_current_abv`** — a reformulation never overwrites history. *Verified: San-in keeps both 40.0 → 38.0.*
+2. **`products` (abstract expression) and `skus` (sellable package) are split.** One expression maps to 700ml + 200ml + gift-box with zero duplication. *Verified: 4 products carry multiple SKUs.*
+3. **Display names live only in `product_translations` (`product_id`, `locale`).** Adding `zh`/`ko`/`fr` is data, not a schema change.
+4. **`awards` is an associative entity** (products ⨯ competitions, M:N) with a `UNIQUE` guard + year / rank / score payload.
+5. **The UI reads only from 3 views** (`v_sku_current_abv`, `v_product_catalog`, `v_sku_detail`) — read model isolated; queries stay plain SELECTs.
 
----
+> **Trade-off:** ABV is attached to the *most granular* entity (SKU) on purpose. A product-level reformulation just writes one revision per SKU (non-breaking); a future *package-specific* ABV would have **broken** a product-level design.
 
-## 🚀 Quickstart (reproducible in 3 commands)
-
-```bash
-pip install -r requirements.txt   # streamlit + pandas (sqlite3 is stdlib)
-python init_db.py                 # builds data/matsui_master.db from schema.sql + seed.sql
-streamlit run src/app.py          # opens the 3-screen UI: List / Search / Detail
-```
-
-`init_db.py` rebuilds the DB from scratch each run and prints row counts + an FK‑integrity check.
-Expected output:
-
-```
-Built data/matsui_master.db
-  categories                3 rows
-  series                    5 rows
-  competitions              6 rows
-  products                 17 rows
-  product_translations     34 rows
-  skus                     21 rows
-  abv_revisions            23 rows
-  awards                   45 rows
-FK integrity: OK
-```
-
-> If `python` maps to Python 2 on your machine, use `python3 init_db.py`.
-
----
-
-## 🗂️ Data model
-
+## Schema / Architecture
 ```mermaid
 erDiagram
-    categories          ||--o{ products             : classifies
-    series              ||--o{ products             : groups
-    products            ||--o{ product_translations : "localized by"
-    products            ||--o{ skus                 : "packaged as"
-    skus                ||--o{ abv_revisions        : "ABV history (append-only)"
-    products            ||--o{ awards               : wins
-    competitions        ||--o{ awards               : "awarded at"
+    categories   ||--o{ products             : classifies
+    series       ||--o{ products             : groups
+    products     ||--o{ product_translations : "localized by"
+    products     ||--o{ skus                 : "packaged as"
+    skus         ||--o{ abv_revisions        : "ABV history (append-only)"
+    products     ||--o{ awards               : wins
+    competitions ||--o{ awards               : "awarded at"
 ```
 
-| Table | Responsibility | Key design choice |
+| Table | Responsibility | Key choice |
 |---|---|---|
-| `categories` | Whisky **type** (Single Malt / Blended Malt / Blended) | Small controlled vocabulary |
-| `series` | **Brand line** (Kurayoshi / Matsui / Tottori / San‑in / Daisen) | — |
-| `products` | The **abstract expression** (cask, age, status). **No display name here.** | `slug` = language‑neutral ID |
-| `product_translations` | Per‑locale **display text** (name/description), keyed `(product_id, locale)` | i18n is extensible (add `zh`, `fr`… with zero schema change) |
-| `skus` | The **physically sellable unit** (volume, JAN, price, lifecycle) | **No `abv` column** — see below |
-| `abv_revisions` | **Append‑only** ABV history per SKU | Current ABV is *derived*, never overwritten |
-| `competitions` | The recurring **event** (WWA, SFWSC…) | Edition year lives on the award |
-| `awards` | **Associative entity**: products ↔ competitions (M:N) | Carries year / rank / score |
+| `categories` | Whisky classification (Single Malt / Blended Malt / Blended) | Controlled vocab + `synonym_en/ja` (keeps "Pure Malt" searchable) |
+| `series` | Brand line (Kurayoshi / Matsui / Tottori / San-in / Daisen) | Umbrella "Matsui Whisky" = documented logical layer (no table) |
+| `products` | Abstract expression (cask, age, `is_peated`). No display name. | `slug` = language-neutral ID |
+| `product_translations` | Per-locale name/description, PK `(product_id, locale)` | i18n = data, zero schema change |
+| `skus` | Physical sellable unit (volume, JAN, price, lifecycle) | **No `abv` column** (see Decision 1) |
+| `abv_revisions` | Append-only ABV history | Current value is *derived* |
+| `competitions` | Recurring event (WWA, SFWSC…); year on the award | — |
+| `awards` | products ⨯ competitions (M:N) | `UNIQUE` guard + year/rank/score |
 
-Three convenience **views** keep the UI to plain SELECTs and make the derivations explicit:
-`v_sku_current_abv` (latest ABV per SKU), `v_product_catalog` (product + series + category + EN/JA names),
-`v_sku_detail` (packaging facts + current ABV).
+**Scope note:** `categories` currently models *whisky* classification only. Extending to gin / shochu / umeshu needs a parent `product_class` level — deliberately deferred to v2.
+**v1.1 (post-audit, non-breaking):** cask-vs-process split via `is_peated`, de-compounded categories + searchable synonyms, brand hierarchy as a logical layer. No new tables. → [docs/adr-001-post-audit-revision.md](docs/adr-001-post-audit-revision.md)
 
----
-
-## 🔍 Phase 1 self-review (DDL quality gate)
-
-Before writing any seed/UI, the schema was reviewed against six criteria. Summary:
-
-| # | Review question | Verdict | How it is satisfied |
-|---|---|---|---|
-| 1 | Does it stay within **3NF**? | ✅ | No transitive deps / repeating groups. (Bilingual `name_en`/`name_ja` on lookups is 3NF‑compliant: each depends solely on the PK.) |
-| 2 | Are **products vs skus** responsibilities separated? | ✅ | `products` = abstract expression; `skus` = physical package. Verified: 4 products carry multiple SKUs (700ml + 200ml / Gift Box). |
-| 3 | Is **ABV history** protected from overwrite? | ✅ | `skus` has **no** abv column; `abv_revisions` is append‑only; current value is derived via `v_sku_current_abv`. Verified: San‑in keeps both 40.0 → 38.0. |
-| 4 | Are **awards** modeled as many‑to‑many? | ✅ | `awards` is the associative entity between `products` and `competitions`, with a `UNIQUE` guard and year/rank/score payload. |
-| 5 | Does `product_translations` reference **products** (not itself)? | ✅ | FK → `products`, composite PK `(product_id, locale)`. Never self‑references. |
-| 6 | Is it **resilient to future change**? | ✅ | ABV tied to the *most granular* entity (SKU) to avoid a future breaking move; locales/casks/ranks promotable to lookups; views isolate the read model. |
-
-**Key trade‑off decided here:** ABV is attached to **SKU**, not product. A product‑level reformulation simply
-writes one revision per SKU (non‑breaking duplication), whereas a future *package‑specific* ABV would have
-**broken** a product‑level design. Choosing the granular side honors criterion #6.
-
----
-
-## ✅ Facts (grounded in public data)
-
-All sourced from public pages, retrieved **2026‑06**:
-
-- **Company:** 松井酒造合名会社 (Matsui Shuzo). Founded **1910** (Meiji 43). HQ: Kurayoshi City, Tottori. Operates the **Kurayoshi Distillery**. — [corporate](https://matsuiwhisky.com/company/corporate/)
-- **Products & prices:** 17 whisky expressions across 5 brand lines, with public retail prices. — [official store](https://matsuiwhisky-store.com/collections/whiskey)
-- **Awards:** 45 seeded results across 6 international competitions (WWA, SFWSC, ISC, IWSC, Jim Murray's, USC), 2019–2026 — a curated, whisky‑only subset of the published list. — [awards](https://matsuiwhisky.com/en/company/awards/)
-
-## 🔬 Hypotheses (inferred — NOT verified)
-
-> ⚠️ The following describe a **plausible** operational context inferred from the public job posting and
-> a typical SME beverage maker. They are **hypotheses, not statements of fact** about Matsui Shuzo.
-
-- **(Hypothesis)** Product specs (ABV, SKU/price, awards, JAN) are likely managed across **scattered Excel files, emails, and the website**, with no single queryable master.
-- **(Hypothesis)** Staff likely **re‑look‑up the same facts repeatedly** when answering retailer/EC/customer inquiries, building product pages, or preparing award PR.
-- **(Hypothesis)** Inconsistencies between sources likely cause **occasional spec/award errors** in listings.
-
-→ These motivate a **single source of truth**. They are the *problem statement*, deliberately separated from the *facts* above.
-
----
-
-## ⏱️ Estimated time saved (illustrative — based on the hypotheses above)
-
-> Every input below is a **hypothesis requiring validation**, not a measured figure.
-> The point is the *method*, not the precise number.
-
-```
-Spec look-ups per day        : 15   (inquiries + EC updates + PR + label checks)   [hypothesis]
-Time saved per look-up       :  3 min (scattered files/email  →  one search)        [hypothesis]
-Working days per month       : 20                                                   [assumption]
-
-15 look-ups × 3 min × 20 days = 900 min/month = 15 hours/month
-                              ≈ 180 hours/year ≈ 22.5 person-days/year
+## Quick Proof
+```bash
+pip install -r requirements.txt
+python init_db.py        # rebuilds DB from scratch, prints row counts + FK check
+streamlit run src/app.py
 ```
 
-A second, harder‑to‑quantify benefit: a normalized SSOT removes the *source‑of‑disagreement* between
-channels, reducing spec/award errors at the root. **Validating the 15/day and 3‑min inputs with the team
-would be the first step** before claiming any savings.
+Built data/matsui_master.db
+
+✔ Build: SUCCESS
+✔ Tables: 8
+✔ Views: 3
+✔ FK integrity: OK (0 violations via PRAGMA foreign_key_check)
+
+FK integrity: OK
+> If `python` maps to Python 2, use `python3`.
+
+## Verified Read Model: UI Screens
+The read-only Streamlit UI runs entirely on the 3 views (Decision 5) — List / Search / Detail, bilingual EN/JA.
+
+**一覧 / Product List**
+![Product List](01_ui_list.png)
+
+**検索 / Search** (keyword `倉吉`)
+![Search View](02_ui_search_kurayoshi.png)
+
+**詳細 / Detail** (The Kurayoshi 18 Years Old)
+![Detail View](03ui_detail_kurayoshi_18yo.png)
+
+## Use Case
+- Deterministic product lookup (ABV, SKU, awards)
+- Multilingual catalog retrieval (EN/JA)
+- Structured dataset for downstream AI systems (RAG / agents)
+- Audit-friendly product history (ABV revisions, awards)
 
 ---
 
-## 📋 Assumptions (data caveats that need verification)
+<details>
+<summary><b>Facts vs. Hypotheses (problem framing — kept honest)</b></summary>
 
-Per the "don't stop on missing data" rule, gaps were filled transparently rather than blocking design:
+**Facts (public, retrieved 2026-06):**
+- 松井酒造合名会社, founded 1910, HQ Kurayoshi (Tottori), operates Kurayoshi Distillery — [corporate](https://matsuiwhisky.com/company/corporate/)
+- 17 whisky expressions / 5 brand lines, public retail prices — [store](https://matsuiwhisky-store.com/collections/whiskey)
+- 45 award results / 6 competitions (WWA, SFWSC, ISC, IWSC, Jim Murray's, USC), 2019–2026 — [awards](https://matsuiwhisky.com/en/company/awards/)
 
-| Field / area | What was done | Why it's safe |
-|---|---|---|
-| **JAN codes** | All `NULL` (not public) | Honest gap; `UNIQUE` constraint ready for backfill |
-| **Prices** | Public store prices (JPY, **tax‑included retail**) | Tax‑basis normalization is a flagged data‑governance TODO |
-| **ABV values** | From public product listings | ⚠️ **Verify against official spec sheets** before any real use |
-| **2 ABV revisions** | **SYNTHETIC** rows (San‑in), clearly labelled in `seed.sql` | Exist only to *demonstrate* append‑only history — **not fact** |
-| **`effective_date` (initial)** | Approximate release years | Placeholder; replace with real release dates |
-| **Daisen classification** | Modeled as `blended` | Inferred from entry‑level pricing — verify |
-| **Volumes** | 700ml core / 500ml Daisen / 200ml minis | Standard‑pack assumption — verify |
+**Hypotheses (inferred from the job posting — NOT verified):** specs likely live across scattered Excel/email/site with no queryable master; staff likely re-look-up the same facts repeatedly; source mismatches likely cause occasional listing errors. → motivates an SSOT.
 
----
+**Time saved (illustrative — every input needs validation):**
+`15 look-ups/day × 3 min × 20 days = 15 h/month ≈ 22.5 person-days/year.` Validating the 15/day and 3-min inputs with the team is step one before claiming savings.
+</details>
 
-## 🔭 Future vision (OUT OF SCOPE for this MVP)
+<details>
+<summary><b>Design self-review (6-criteria DDL quality gate)</b></summary>
 
-Explicitly **not built here** — listed only to show the foundation was designed *toward* it:
+3NF (no transitive deps; bilingual lookup columns depend solely on PK) · products/skus separated · ABV overwrite-proof (append-only + derived view) · awards M:N with UNIQUE guard · `product_translations` FK→products (composite PK, never self-ref) · future-resilient (ABV on most-granular entity; locales/casks/ranks promotable to lookups; views isolate read model).
+</details>
 
-1. **AI agent / RAG layer** — this clean master becomes the agent's retrieval source. A normalized DB means
-   the agent answers from **structured truth** (e.g. "current ABV of Kurayoshi 18?" → one deterministic query),
-   not fuzzy text. Vector search / LLM / LangChain belong **here**, on top of this layer — never inside it.
-2. **`price_revisions`** — mirror the `abv_revisions` append‑only pattern for price history.
-3. **`casks` / `award_ranks` lookups** — promote the current text columns to controlled vocabularies.
-4. **Inventory / channel / non‑whisky categories** (gin, shochu, umeshu) — the `categories`/`series` split already accommodates them.
+<details>
+<summary><b>Assumptions / caveats</b></summary>
 
----
+Critical: **JAN = all NULL** (not public; `UNIQUE` ready for backfill) · **2 ABV revisions are SYNTHETIC**, labelled in `seed.sql` · **prices = tax-included retail** (basis normalization is a flagged TODO).
+Other: ABV from public listings (verify vs official spec sheets) · `effective_date` = approximate release years · Daisen modeled `blended` (verify) · volumes 700ml core / 500ml Daisen / 200ml minis (verify).
+</details>
 
-## 🧱 Scope decisions (why the model is small on purpose)
-
-This is a **48‑hour "good‑enough that communicates"** build, not the optimal system. Guiding rules:
-*when in doubt, don't add a table; when in doubt, push it to the README; don't implement requirements that don't yet exist.*
-That is why casks, price history, and ranks are **deliberately** plain columns / future work rather than tables today.
-
----
-
-## 📁 Project structure
-
-```
+## Project structure
 matsui-product-master-db/
-├── README.md            # this file
+├── README.md
 ├── requirements.txt     # streamlit, pandas
-├── schema.sql           # DDL — 8 tables + 3 views (the 40% deliverable)
-├── seed.sql             # real public data + clearly-labelled synthetic ABV rows
-├── init_db.py           # schema.sql + seed.sql  ->  data/matsui_master.db
-├── data/                # generated (gitignored); created by init_db.py
-└── src/
-    └── app.py           # Streamlit UI: List / Search / Detail (no LLM)
-```
+├── schema.sql           # DDL — 8 tables + 3 views (the core deliverable)
+├── seed.sql             # public data + labelled synthetic ABV rows
+├── init_db.py           # schema.sql + seed.sql -> data/matsui_master.db
+├── data/                # generated (gitignored)
+└── src/app.py           # Streamlit UI: List / Search / Detail (no LLM)
 
-## 📚 Sources
-- Job posting: https://crowdworks.jp/public/jobs/13191658
-- Company: https://matsuiwhisky.com/company/corporate/
-- Products: https://matsuiwhisky.com/whisky/ · https://matsuiwhisky-store.com/collections/whiskey
-- Awards: https://matsuiwhisky.com/en/company/awards/
+## Sources
+[Job posting](https://crowdworks.jp/public/jobs/13191658) · [Company](https://matsuiwhisky.com/company/corporate/) · [Products](https://matsuiwhisky-store.com/collections/whiskey) · [Awards](https://matsuiwhisky.com/en/company/awards/)
